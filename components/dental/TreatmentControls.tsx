@@ -224,8 +224,15 @@ export default function TreatmentControls({
                             onClick={() => togglePractitioner(t, i, p.id)}
                             className={`min-w-0 flex-1 rounded-xl border px-2.5 py-2 text-left text-xs font-semibold transition ${on ? "border-pine bg-pine/10 text-pine" : "border-line bg-white text-ink hover:border-pine/40"}`}
                           >
-                            {on ? "✓ " : "+ "}
-                            {p.name}
+                            <span className="block truncate">
+                              {on ? "✓ " : "+ "}
+                              {p.name}
+                            </span>
+                            <span
+                              className={`mt-0.5 block truncate text-[10px] font-medium tabular-nums ${on ? "text-pine/70" : "text-ink/45"}`}
+                            >
+                              Dentally ID {p.id}
+                            </span>
                           </button>
                           {on && perClinicianLengths && (
                             <select
