@@ -6,6 +6,7 @@ import AccountMenu from "@/components/auth/AccountMenu";
 
 type PracticeKey = "regent" | "nuyu" | "dental_aesthetica" | "leigh";
 type StatusFilter = "all" | "replied" | "booked" | "treatment" | "paid";
+type DateField = "becameLeadAt" | "aiActionedAt" | "lastUpdatedAt" | "dentallyConsultAt" | "dentallyPaidAt";
 type DonutDisplayMode = "number" | "percent";
 
 type FunnelLeadRow = {
@@ -103,6 +104,17 @@ type FunnelNote = {
   createdBy: string | null;
 };
 
+const dateFieldOptions: { value: DateField; label: string }[] = [
+  { value: "becameLeadAt", label: "Enquiry date" },
+  { value: "aiActionedAt", label: "First AI message" },
+  { value: "lastUpdatedAt", label: "Last activity" },
+  { value: "dentallyConsultAt", label: "Consult date" },
+  { value: "dentallyPaidAt", label: "Payment date" },
+];
+
+// Their agents write no Boxly note, so what the drawer shows is the WhatsApp conversation itself.
+const CONVERSATION_PRACTICES: PracticeKey[] = ["dental_aesthetica", "leigh"];
+
 const statusOptions: { value: StatusFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "replied", label: "Replied" },
@@ -118,6 +130,9 @@ export default function SalesFunnelDashboard() {
   const [practiceKey, setPracticeKey] = useState<PracticeKey>("regent");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [dateField, setDateField] = useState<DateField>("becameLeadAt");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [selectedLead, setSelectedLead] = useState<FunnelLeadRow | null>(null);
@@ -156,18 +171,22 @@ export default function SalesFunnelDashboard() {
         return false;
       }
       if (status === "paid" && row.hardPaidRevenue <= 0) return false;
+      if (dateFrom || dateTo) {
+        const day = localDay(row[dateField]);
+        if (!day || (dateFrom && day < dateFrom) || (dateTo && day > dateTo)) return false;
+      }
       if (!needle) return true;
       return [row.patientName, row.phone, row.email, row.leadSource, row.boxName, row.boxStage]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
         .includes(needle);
-    });
-  }, [activePractice?.rows, query, status]);
+    }).sort((a, b) => newestFirst(a[dateField], b[dateField]));
+  }, [activePractice?.rows, query, status, dateField, dateFrom, dateTo]);
 
   useEffect(() => {
     setPage(1);
-  }, [practiceKey, query, status, pageSize]);
+  }, [practiceKey, query, status, pageSize, dateField, dateFrom, dateTo]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -326,6 +345,34 @@ export default function SalesFunnelDashboard() {
                     ))}
                   </div>
                   <select
+                    aria-label="Sort and filter by"
+                    value={dateField}
+                    onChange={(event) => setDateField(event.target.value as DateField)}
+                    className="h-11 w-full rounded-2xl border border-black/10 bg-[#f8f7f1] px-3 text-sm font-bold outline-none focus:border-[#0b3020] sm:w-auto"
+                  >
+                    {dateFieldOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}, newest first
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    aria-label="From date"
+                    value={dateFrom}
+                    max={dateTo || undefined}
+                    onChange={(event) => setDateFrom(event.target.value)}
+                    className="h-11 w-full rounded-2xl border border-black/10 bg-[#f8f7f1] px-3 text-sm font-bold outline-none focus:border-[#0b3020] sm:w-auto"
+                  />
+                  <input
+                    type="date"
+                    aria-label="To date"
+                    value={dateTo}
+                    min={dateFrom || undefined}
+                    onChange={(event) => setDateTo(event.target.value)}
+                    className="h-11 w-full rounded-2xl border border-black/10 bg-[#f8f7f1] px-3 text-sm font-bold outline-none focus:border-[#0b3020] sm:w-auto"
+                  />
+                  <select
                     value={pageSize}
                     onChange={(event) => setPageSize(Number(event.target.value))}
                     className="h-11 w-full rounded-2xl border border-black/10 bg-[#f8f7f1] px-3 text-sm font-bold outline-none focus:border-[#0b3020] sm:w-auto"
@@ -369,7 +416,7 @@ export default function SalesFunnelDashboard() {
                         </p>
                       </div>
                       <div className="hidden shrink-0 text-right sm:block">
-                        <p className="text-sm font-black">{row.consultBooked ? "£65" : "—"}</p>
+                        <p className="text-sm font-black">{row.consultBooked ? money(activePractice?.consultValue ?? 0) : "—"}</p>
                         <p className="text-[11px] text-[#637064]">consult</p>
                         {row.estimatedTreatmentOpportunity > 0 && (
                           <p className="mt-1 text-[11px] font-bold text-[#92400e]">
@@ -429,6 +476,7 @@ export default function SalesFunnelDashboard() {
       {selectedLead && (
         <LeadDrawer
           lead={selectedLead}
+          notesTitle={CONVERSATION_PRACTICES.includes(selectedLead.practice) ? "WhatsApp conversation" : "Boxly AI notes"}
           notes={notes[selectedLead.id]}
           loading={notesLoading === selectedLead.id}
           onClose={() => setSelectedLead(null)}
@@ -1225,11 +1273,13 @@ function displaySource(source: string) {
 
 function LeadDrawer({
   lead,
+  notesTitle,
   notes,
   loading,
   onClose,
 }: {
   lead: FunnelLeadRow;
+  notesTitle: string;
   notes: FunnelNote[] | undefined;
   loading: boolean;
   onClose: () => void;
@@ -1287,12 +1337,12 @@ function LeadDrawer({
         </section>
 
         <section className="mt-5">
-          <h3 className="text-sm font-black uppercase tracking-[0.14em] text-[#637064]">Boxly notes</h3>
+          <h3 className="text-sm font-black uppercase tracking-[0.14em] text-[#637064]">{notesTitle}</h3>
           {loading ? (
             <p className="mt-2 rounded-2xl bg-[#f8f7f1] p-4 text-sm text-[#637064]">Loading notes...</p>
           ) : notes?.length ? (
             <div className="mt-2 grid gap-2">
-              {notes.slice(0, 12).map((note) => (
+              {notes.map((note) => (
                 <div key={note.id} className="rounded-2xl bg-[#f8f7f1] p-4">
                   <p className="text-xs font-bold text-[#637064]">{formatDateTime(note.createdAt)}</p>
                   {note.title && <p className="mt-1 font-bold">{note.title}</p>}
@@ -1413,6 +1463,22 @@ function ageMs(value: string | null | undefined) {
   if (!value) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? Math.max(0, Date.now() - parsed) : null;
+}
+
+/** Calendar day in the viewer's timezone, as YYYY-MM-DD to compare with a date input. */
+function localDay(value: string | null | undefined) {
+  const parsed = value ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toLocaleDateString("en-CA") : null;
+}
+
+/** Descending, with leads that lack the date at the end. */
+function newestFirst(a: string | null | undefined, b: string | null | undefined) {
+  const left = a ? Date.parse(a) : NaN;
+  const right = b ? Date.parse(b) : NaN;
+  if (Number.isFinite(left) && Number.isFinite(right)) return right - left;
+  if (Number.isFinite(left)) return -1;
+  if (Number.isFinite(right)) return 1;
+  return 0;
 }
 
 function formatDateTime(value: string | null | undefined) {
